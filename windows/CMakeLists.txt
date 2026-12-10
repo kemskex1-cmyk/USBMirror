@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.24)
+project(USBMirrorServer LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(USBMirrorServer src/main.cpp)
+if(WIN32)
+  target_link_libraries(USBMirrorServer PRIVATE ws2_32)
+endif()
