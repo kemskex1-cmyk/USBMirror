@@ -9,20 +9,20 @@ USBMirror is a USB-connected **Windows extended display**. Android must be enume
 
 | Component | Status | Notes |
 |---|---|---|
-| Android receiver | Prototype | Receives H.264 stream; not yet connected to a virtual monitor pipeline. |
-| Windows capture/encoder EXE | Legacy prototype | Captures the primary display using DXGI Desktop Duplication. It cannot create an extended desktop target. |
-| IddCx virtual display driver | Not implemented | Required before Windows can expose USBMirror as a second monitor. |
+| Android receiver | Prototype | H.264 receiver exists; end-to-end virtual-display stream is not yet runtime-tested. |
+| Windows host EXE | Initial integration | Creates the USBMirror software device, waits for the IddCx shared-memory frame bridge, converts BGRA to NV12, and passes frames to the H.264 encoder. |
+| IddCx virtual display driver | Adapted source; WDK build pending | Based on Microsoft's sample. Reports one EDID-less indirect-wired monitor and advertises only 60 Hz modes. Driver has not been built, installed, or tested. |
+| Frame handoff | Prototype | IddCx swap-chain processing copies frames into a shared-memory mailbox. Access control, race/backpressure behavior, and performance require validation. |
 | USB transport | Development-only ADB reverse | Traffic goes through the USB debugging connection; local TCP is an internal implementation detail. Not a direct USB protocol implementation. |
-| 120 Hz | Not validated | Must measure sustained capture-to-panel presentation; do not advertise as supported yet. |
+| 120 Hz | Disabled | Driver target modes and host FPS are currently capped at 60 pending full validation. |
 | App/program artwork | Not requested | Do not add decorative logos, icons, splash art, or promotional images. Keep the UI functional and plain. |
 
 ## Required engineering order
 
-1. Integrate the Microsoft IddCx Indirect Display sample and preserve its MS-PL license/attribution.
-2. Build and validate driver installation and monitor enumeration on a test Windows machine.
-3. Customize monitor modes and plug/unplug lifecycle for USBMirror.
-4. Consume IddCx swap-chain frames in the USBMirror user-mode host. Do not capture the primary display as the source.
-5. Connect the frame path to the encoder and USB transport.
+1. Build the adapted IddCx driver with a compatible Windows Driver Kit and resolve any WDK compile/package issues.
+2. Install the driver explicitly on a test Windows machine and validate that the USBMirror software device creates a monitor in Display Settings.
+3. Validate the current shared-memory frame bridge, including cross-session permissions, frame consistency, mode changes, and backpressure.
+4. Validate the Windows host path from IddCx swap-chain frames through NV12 conversion, H.264 encoding, and the USB-forwarded loopback transport. Do not capture the primary display as the source.
 6. Add Android mode negotiation and low-latency decoding/presentation.
 7. Test Extend mode, cursor/window movement, disconnect, reconnect, sleep/resume, and error recovery.
 8. Enable 30/60/90/120 Hz modes only after measuring end-to-end performance on the target PC and phone.
@@ -32,5 +32,5 @@ USBMirror is a USB-connected **Windows extended display**. Android must be enume
 - Do not automatically disable Windows driver signature enforcement or enable test-signing.
 - Do not install an unsigned driver silently. Driver installation must be explicit and administrator-approved.
 - Provide a tested uninstall/recovery route before asking users to install a driver.
-- A successful CI compile is not proof that Windows installed the driver or that a phone displayed the extended desktop.
+- A successful Windows host CI compile is not proof that the separate UMDF IddCx driver built, Windows installed the driver, or a phone displayed the extended desktop.
 - Keep all connection details out of the user-facing app. No user-entered IP address, port, Wi-Fi, or internet requirement.
