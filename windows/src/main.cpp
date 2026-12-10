@@ -113,15 +113,15 @@ public:
         callbackState->eventHandle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!callbackState->eventHandle) {
             delete callbackState;
-            std::cerr << "Could not create virtual-display startup event.\\n";
+            std::cerr << "Could not create virtual-display startup event.\n";
             return false;
         }
 
         SW_DEVICE_CREATE_INFO info{};
         info.cbSize = sizeof(info);
         info.pszInstanceId = L"USBMirrorIdd";
-        info.pszzHardwareIds = L"USBMirrorIdd\\0\\0";
-        info.pszzCompatibleIds = L"USBMirrorIdd\\0\\0";
+        info.pszzHardwareIds = L"USBMirrorIdd\0\0";
+        info.pszzCompatibleIds = L"USBMirrorIdd\0\0";
         info.pszDeviceDescription = L"USBMirror Virtual Display";
         info.CapabilityFlags = SWDeviceCapabilitiesRemovable |
                                SWDeviceCapabilitiesSilentInstall |
@@ -129,7 +129,7 @@ public:
 
         HRESULT hr = SwDeviceCreate(
             L"USBMirrorIdd",
-            L"HTREE\\ROOT\\0",
+            L"HTREE\\ROOT\0",
             &info,
             0,
             nullptr,
@@ -145,7 +145,7 @@ public:
                 CloseHandle(callbackState->eventHandle);
                 delete callbackState;
             }
-            std::cerr << "SwDeviceCreate failed: 0x" << std::hex << hr << "\\n";
+            std::cerr << "SwDeviceCreate failed: 0x" << std::hex << hr << "\n";
             return false;
         }
 
@@ -162,12 +162,12 @@ public:
                 std::cerr << "Device creation status: 0x" << std::hex << createResult;
             else
                 std::cerr << "Timed out waiting for Plug and Play.";
-            std::cerr << "\\n";
+            std::cerr << "\n";
             stop();
             return false;
         }
 
-        std::cout << "USBMirror virtual display device created. Waiting for IddCx frames...\\n";
+        std::cout << "USBMirror virtual display device created. Waiting for IddCx frames...\n";
         return true;
     }
 
