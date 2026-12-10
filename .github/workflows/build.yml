@@ -1,0 +1,41 @@
+name: Build USBMirror
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew 2>/dev/null || true
+          gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USBMirror-Android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+
+  windows:
+    name: Windows Server
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S windows -B windows/build -A x64
+      - name: Build
+        run: cmake --build windows/build --config Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USBMirror-Windows-Server
+          path: windows/build/Release/USBMirrorServer.exe
