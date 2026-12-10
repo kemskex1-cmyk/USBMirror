@@ -48,7 +48,7 @@ int __cdecl main(int argc, wchar_t *argv[])
                                  SWDeviceCapabilitiesDriverRequired;
 
     // Create the device
-    HRESULT hr = SwDeviceCreate(L"IddSampleDriver",
+    HRESULT hr = SwDeviceCreate(L"USBMirrorIdd",
                                 L"HTREE\\ROOT\\0",
                                 &createInfo,
                                 0,
