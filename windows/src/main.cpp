@@ -378,10 +378,10 @@ int main(int argc, char** argv) {
 
     SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == INVALID_SOCKET) { std::cerr << "Socket creation failed.\n"; return 1; }
-    sockaddr_in address{}; address.sin_family = AF_INET; address.sin_port = htons(PORT); address.sin_addr.s_addr = htonl(INADDR_ANY);
+    sockaddr_in address{}; address.sin_family = AF_INET; address.sin_port = htons(PORT); address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     BOOL reuse = TRUE; setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
     if (bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR || listen(listener, 1) == SOCKET_ERROR) {
-        std::cerr << "Unable to listen on TCP port " << PORT << ". Is another USBMirror instance running?\n";
+        std::cerr << "Unable to listen on USB-forwarded loopback port " << PORT << ". Is another USBMirror instance running?\n";
         closesocket(listener); MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
     }
 
