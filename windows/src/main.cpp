@@ -177,16 +177,19 @@ public:
             std::cerr << "No Windows H.264 encoder was found. Install a supported H.264 video encoder.\n";
             return false;
         }
-        for (UINT32 i=0; i<count && !transform; ++i) {
-            ComPtr<IMFTransform> candidate;
-            if (SUCCEEDED(activations[i]->ActivateObject(IID_PPV_ARGS(&candidate)))) transform = candidate;
-        }
-        for (UINT32 i=0;i<count;i++) activations[i]->Release();
-        CoTaskMemFree(activations);
-        if (!transform) { std::cerr << "Could not activate an H.264 encoder.\n"; return false; }
+        ComPtr<IMFMediaType> inType;
+        hr = MFCreateMediaType(&inType);
+        if (FAILED(hr)) { std::cerr << "MFCreateMediaType(input) failed.\\n"; return false; }
+        inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+        MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, width, height);
+        MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, fps, 1);
+        MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
 
         ComPtr<IMFMediaType> outType;
-        MFCreateMediaType(&outType);
+        hr = MFCreateMediaType(&outType);
+        if (FAILED(hr)) { std::cerr << "MFCreateMediaType(output) failed.\\n"; return false; }
         outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
         MFSetAttributeSize(outType.Get(), MF_MT_FRAME_SIZE, width, height);
@@ -194,19 +197,63 @@ public:
         MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         outType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
         outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-        hr = transform->SetOutputType(0, outType.Get(), 0);
-        if (FAILED(hr)) { std::cerr << "Encoder rejected H.264 output type: " << std::hex << hr << "\n"; return false; }
 
-        ComPtr<IMFMediaType> inType;
-        MFCreateMediaType(&inType);
-        inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-        MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, width, height);
-        MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, fps, 1);
-        MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-        inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-        hr = transform->SetInputType(0, inType.Get(), 0);
-        if (FAILED(hr)) { std::cerr << "Encoder rejected NV12 input type: " << std::hex << hr << "\n"; return false; }
+        // Try every enumerated encoder instead of failing on the first hardware
+        // encoder. Some drivers advertise H.264 but reject NV12 for a given mode.
+        HRESULT lastInputError = E_FAIL;
+        HRESULT lastOutputError = E_FAIL;
+        for (UINT32 i = 0; i < count && !transform; ++i) {
+            ComPtr<IMFTransform> candidate;
+            if (FAILED(activations[i]->ActivateObject(IID_PPV_ARGS(&candidate)))) continue;
+
+            // MFTs differ in their preferred type-negotiation order. Try input
+            // first, then output, which is required by a number of hardware MFTs.
+            HRESULT inputHr = candidate->SetInputType(0, inType.Get(), 0);
+            if (FAILED(inputHr)) {
+                lastInputError = inputHr;
+                continue;
+            }
+            HRESULT outputHr = candidate->SetOutputType(0, outType.Get(), 0);
+            if (FAILED(outputHr)) {
+                lastOutputError = outputHr;
+                continue;
+            }
+            transform = candidate;
+        }
+        for (UINT32 i = 0; i < count; ++i) activations[i]->Release();
+        CoTaskMemFree(activations);
+
+        // If hardware encoders were present but incompatible, try the Windows
+        // synchronous/local H.264 encoder as a fallback.
+        if (!transform) {
+            std::cerr << "Hardware H.264 encoders rejected this mode (input="
+                      << std::hex << lastInputError << ", output=" << lastOutputError
+                      << "). Trying software encoder...\\n";
+            activations = nullptr;
+            count = 0;
+            hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,
+                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT,
+                nullptr, &outputInfo, &activations, &count);
+            if (SUCCEEDED(hr) && count > 0) {
+                for (UINT32 i = 0; i < count && !transform; ++i) {
+                    ComPtr<IMFTransform> candidate;
+                    if (FAILED(activations[i]->ActivateObject(IID_PPV_ARGS(&candidate)))) continue;
+                    HRESULT inputHr = candidate->SetInputType(0, inType.Get(), 0);
+                    if (FAILED(inputHr)) { lastInputError = inputHr; continue; }
+                    HRESULT outputHr = candidate->SetOutputType(0, outType.Get(), 0);
+                    if (FAILED(outputHr)) { lastOutputError = outputHr; continue; }
+                    transform = candidate;
+                }
+                for (UINT32 i = 0; i < count; ++i) activations[i]->Release();
+                CoTaskMemFree(activations);
+            }
+        }
+        if (!transform) {
+            std::cerr << "No H.264 encoder accepts NV12 " << width << "x" << height
+                      << " at " << fps << " FPS. Last errors: input=" << std::hex
+                      << lastInputError << ", output=" << lastOutputError << "\\n";
+            return false;
+        }
 
         MFT_OUTPUT_STREAM_INFO streamInfo{};
         transform->GetOutputStreamInfo(0, &streamInfo);
