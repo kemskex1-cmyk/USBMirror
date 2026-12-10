@@ -371,6 +371,11 @@ int main(int argc, char** argv) {
 
     SharedFrameCapture capture;
     if (!capture.init()) { MFShutdown(); CoUninitialize(); WSACleanup(); return 1; }
+    std::vector<uint8_t> nv12;
+    if (!capture.nextFrame(nv12, 30000)) {
+        std::cerr << "No frame received from the USBMirror virtual display within 30 seconds.\\n";
+        MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
+    }
     H264Encoder encoder;
     if (!encoder.init(capture.width, capture.height, fps, bitrate)) {
         MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
@@ -385,7 +390,7 @@ int main(int argc, char** argv) {
         closesocket(listener); MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
     }
 
-    std::cout << "USBMirror Server ready\nDisplay: " << capture.width << "x" << capture.height
+    std::cout << "USBMirror Server ready\nVirtual display: " << capture.width << "x" << capture.height
               << " | FPS: " << fps << " | Bitrate: " << bitrateMbps << " Mbps\n"
               << "Connect phone using: adb reverse tcp:27183 tcp:27183\nWaiting for Android connection on port " << PORT << "...\n";
     SOCKET client = accept(listener, nullptr, nullptr);
@@ -398,8 +403,7 @@ int main(int argc, char** argv) {
     if (!sendPacket(client, 1, reinterpret_cast<const uint8_t*>(config.data()), config.size())) {
         std::cerr << "Could not send stream configuration.\n";
     } else {
-        std::cout << "Android connected. Streaming desktop capture...\nPress Ctrl+C to stop.\n";
-        std::vector<uint8_t> nv12;
+        std::cout << "Android connected. Streaming USBMirror virtual display...\nPress Ctrl+C to stop.\n";
         std::vector<std::vector<uint8_t>> packets;
         auto start = std::chrono::steady_clock::now();
         uint64_t frameNumber = 0;
