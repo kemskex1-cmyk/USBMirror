@@ -19,6 +19,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../driver/USBMirrorFrameBridge.h"
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -82,73 +83,84 @@ static void bgraToNv12(const uint8_t* src, uint8_t* dst, int width, int height, 
     }
 }
 
-class DesktopCapture {
+class SharedFrameCapture {
+    HANDLE mapping = nullptr;
+    HANDLE frameEvent = nullptr;
+    USBMirrorBridge::Header* header = nullptr;
+    std::vector<uint8_t> bgra;
 public:
     int width = 0, height = 0;
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> context;
-    ComPtr<IDXGIOutputDuplication> duplication;
-    ComPtr<ID3D11Texture2D> staging;
 
     bool init() {
-        D3D_FEATURE_LEVEL level{};
-        UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-            nullptr, 0, D3D11_SDK_VERSION, &device, &level, &context);
-        if (FAILED(hr)) { std::cerr << "D3D11CreateDevice failed: " << std::hex << hr << "\n"; return false; }
-
-        ComPtr<IDXGIDevice> dxgiDevice;
-        ComPtr<IDXGIAdapter> adapter;
-        ComPtr<IDXGIOutput> output;
-        ComPtr<IDXGIOutput1> output1;
-        if (FAILED(device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
-            FAILED(adapter->EnumOutputs(0, &output)) || FAILED(output.As(&output1))) {
-            std::cerr << "Unable to locate the primary display.\n"; return false;
+        // The IddCx driver creates these objects when Windows activates the
+        // virtual monitor and assigns its swap chain.
+        for (int attempt = 0; attempt < 150; ++attempt) {
+            mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, USBMirrorBridge::MappingName);
+            if (mapping) {
+                header = static_cast<USBMirrorBridge::Header*>(
+                    MapViewOfFile(mapping, FILE_MAP_READ, 0, 0,
+                                  USBMirrorBridge::MappingBytes));
+                if (header) {
+                    frameEvent = OpenEventW(SYNCHRONIZE, FALSE, USBMirrorBridge::EventName);
+                    if (frameEvent) break;
+                    UnmapViewOfFile(header); header = nullptr;
+                }
+                CloseHandle(mapping); mapping = nullptr;
+            }
+            Sleep(200);
         }
-        DXGI_OUTPUT_DESC desc{};
-        output->GetDesc(&desc);
-        width = desc.DesktopCoordinates.right - desc.DesktopCoordinates.left;
-        height = desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top;
-        if (width <= 0 || height <= 0 || (width & 1) || (height & 1)) {
-            std::cerr << "Display dimensions must be positive and even.\n"; return false;
+        if (!header || !frameEvent) {
+            std::cerr << "USBMirror virtual-display frame bridge was not found. "
+                         "Start the USBMirror virtual display and set Windows to Extend.\n";
+            return false;
         }
-        hr = output1->DuplicateOutput(device.Get(), &duplication);
-        if (FAILED(hr)) { std::cerr << "DuplicateOutput failed (close protected/fullscreen overlays and retry): " << std::hex << hr << "\n"; return false; }
-
-        D3D11_TEXTURE2D_DESC td{};
-        td.Width = width; td.Height = height; td.MipLevels = 1; td.ArraySize = 1;
-        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
-        td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        hr = device->CreateTexture2D(&td, nullptr, &staging);
-        if (FAILED(hr)) { std::cerr << "CreateTexture2D staging failed.\n"; return false; }
+        std::cout << "Connected to USBMirror virtual display frame bridge.\n";
         return true;
     }
 
     bool nextFrame(std::vector<uint8_t>& nv12, UINT timeoutMs) {
-        DXGI_OUTDUPL_FRAME_INFO info{};
-        ComPtr<IDXGIResource> resource;
-        HRESULT hr = duplication->AcquireNextFrame(timeoutMs, &info, &resource);
-        if (hr == DXGI_ERROR_WAIT_TIMEOUT) return false;
-        if (FAILED(hr)) {
-            if (hr == DXGI_ERROR_ACCESS_LOST) {
-                std::cerr << "Desktop duplication access lost. Restart the server after display mode changes.\n";
-            } else std::cerr << "AcquireNextFrame failed: " << std::hex << hr << "\n";
+        if (WaitForSingleObject(frameEvent, timeoutMs) != WAIT_OBJECT_0)
             return false;
+
+        for (int retry = 0; retry < 4; ++retry) {
+            const LONG64 before = InterlockedCompareExchange64(
+                const_cast<volatile LONG64*>(&header->sequence), 0, 0);
+            if (before == 0 || (before & 1)) { YieldProcessor(); continue; }
+
+            const uint32_t w = header->width;
+            const uint32_t h = header->height;
+            const uint32_t stride = header->stride;
+            const uint64_t bytes = header->frameBytes;
+            if (header->magic != USBMirrorBridge::Magic ||
+                header->version != USBMirrorBridge::Version ||
+                w == 0 || h == 0 || w > USBMirrorBridge::MaxWidth ||
+                h > USBMirrorBridge::MaxHeight || stride < w * 4 ||
+                bytes != static_cast<uint64_t>(stride) * h ||
+                bytes > USBMirrorBridge::MaxFrameBytes)
+                return false;
+
+            bgra.resize(static_cast<size_t>(bytes));
+            const BYTE* source = reinterpret_cast<const BYTE*>(header + 1);
+            memcpy(bgra.data(), source, static_cast<size_t>(bytes));
+            MemoryBarrier();
+            const LONG64 after = InterlockedCompareExchange64(
+                const_cast<volatile LONG64*>(&header->sequence), 0, 0);
+            if (before != after || (after & 1)) continue;
+
+            width = static_cast<int>(w);
+            height = static_cast<int>(h);
+            if ((width & 1) || (height & 1)) return false;
+            nv12.resize(static_cast<size_t>(width) * height * 3 / 2);
+            bgraToNv12(bgra.data(), nv12.data(), width, height, static_cast<int>(stride));
+            return true;
         }
-        ComPtr<ID3D11Texture2D> texture;
-        hr = resource.As(&texture);
-        if (SUCCEEDED(hr)) {
-            context->CopyResource(staging.Get(), texture.Get());
-            D3D11_MAPPED_SUBRESOURCE mapped{};
-            hr = context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
-            if (SUCCEEDED(hr)) {
-                nv12.resize(static_cast<size_t>(width) * height * 3 / 2);
-                bgraToNv12(static_cast<const uint8_t*>(mapped.pData), nv12.data(), width, height, static_cast<int>(mapped.RowPitch));
-                context->Unmap(staging.Get(), 0);
-            }
-        }
-        duplication->ReleaseFrame();
-        return SUCCEEDED(hr);
+        return false;
+    }
+
+    ~SharedFrameCapture() {
+        if (frameEvent) CloseHandle(frameEvent);
+        if (header) UnmapViewOfFile(header);
+        if (mapping) CloseHandle(mapping);
     }
 };
 
@@ -357,7 +369,7 @@ int main(int argc, char** argv) {
     hr = MFStartup(MF_VERSION);
     if (FAILED(hr)) { std::cerr << "Media Foundation initialization failed.\n"; CoUninitialize(); WSACleanup(); return 1; }
 
-    DesktopCapture capture;
+    SharedFrameCapture capture;
     if (!capture.init()) { MFShutdown(); CoUninitialize(); WSACleanup(); return 1; }
     H264Encoder encoder;
     if (!encoder.init(capture.width, capture.height, fps, bitrate)) {
