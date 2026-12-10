@@ -8,14 +8,14 @@ This folder vendors the Microsoft Windows Driver Samples IndirectDisplay/IddSamp
 
 - Added the missing companion-app Visual Studio filters file and Microsoft's upstream IndirectDisplay README.
 - Changed the software-device hardware/compatible ID and INF device identity from the sample name to `USBMirrorIdd`, keeping the INF and `SwDeviceCreate` identifiers aligned. The Windows host now creates and closes this software device itself; it no longer relies on the separate sample console app to start the monitor.
-- Changed the reported virtual monitor to a single EDID-less display. This avoids exposing the sample Dell/Lenovo EDID identities as if they were USBMirror hardware.
+- Changed the reported virtual monitor to a single EDID-less display. Removed the Microsoft sample Dell/Lenovo EDID byte blocks and their vendor-specific mode tables from `Driver.cpp`; the EDID parse callback now rejects EDID input, while the EDID-less default-mode callback supplies the conservative USBMirror modes.
 - Restricted both the EDID-less default mode list and the IddCx target-mode list to 1920x1080@60, 1280x720@60, and 1024x768@60. Removed the sample's remaining 90/144 Hz target modes.
 - Added `USBMirrorFrameBridge.h`, a fixed-layout shared-memory frame mailbox with a sequence counter and frame-ready event.
 - Replaced the IddCx sample's frame-discard TODO with a GPU-to-staging copy and BGRA frame publication to that mailbox.
 - Changed the Windows host to create the software display device, read the mailbox, convert BGRA to NV12, and feed the existing H.264 encoder. It now waits for a first virtual-display frame before configuring the encoder. CMake links the Windows Software Device API (`swdevice.lib`).
 - Restricted the host TCP listener to loopback; the existing `adb reverse` development tunnel can carry that traffic over USB without exposing the listener on the LAN.
 
-The Windows host target successfully compiled in GitHub Actions after adding the Software Device API link. The latest host build after the startup-ID string correction is running. This validates the host-side C++ build only; it does **not** build the UMDF IddCx driver, install it, or prove the runtime frame path works. The driver still requires a Windows + WDK build and device test. The mailbox is a first functional handoff prototype, not yet a production-safe high-throughput ring buffer.
+The Windows host target previously compiled in GitHub Actions after adding the Software Device API link. A dedicated `.github/workflows/iddcx-driver.yml` workflow has now been added on the Microsoft-documented `windows-2025-vs2026` runner to build `IddSampleDriver.sln` with MSBuild/WDK (Release x64). Its first run must complete successfully before the IddCx driver build can be called successful. This CI build does not install the driver or prove the runtime frame path works. The mailbox is a first functional handoff prototype, not yet a production-safe high-throughput ring buffer.
 
 ## What the Microsoft sample currently does
 
@@ -37,7 +37,7 @@ The Windows host target successfully compiled in GitHub Actions after adding the
 
 ## Build prerequisites
 
-Build on a Windows machine with a compatible Visual Studio C++ toolchain, Windows Driver Kit (WDK), Windows SDK, and IddCx/UMDF components. The Windows Server job in the existing GitHub Actions workflow compiles only `windows/src/main.cpp`; it does not build the driver solution. A dedicated driver build must be configured and run on a suitable Windows + WDK environment before claiming driver build success.
+Build on a Windows machine with a compatible Visual Studio C++ toolchain, Windows Driver Kit (WDK), Windows SDK, and IddCx/UMDF components. The Windows Server job in the existing GitHub Actions workflow compiles only `windows/src/main.cpp`. The dedicated IddCx workflow now targets a Windows 2025 + Visual Studio 2026 GitHub-hosted runner, following Microsoft's published driver-build guidance; verify the workflow's actual result and logs before claiming driver build success.
 
 ## Legal and attribution
 
