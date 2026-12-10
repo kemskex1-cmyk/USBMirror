@@ -2,7 +2,7 @@
 
 USBMirror is intended to turn an Android phone into a **real extended Windows display** over a USB cable. The phone must appear in Windows Display Settings as a second monitor; users should be able to choose **Extend these displays** and move windows onto the phone.
 
-> Project status: the current code is an early screen-mirroring prototype, not an extended-display implementation. Do not describe the current APK/EXE as a working second monitor.
+> Project status: the Windows host now has an initial IddCx software-device startup path and a shared-memory frame consumer. The driver source publishes swap-chain frames, but the UMDF driver has not yet been built, installed, or tested. This is **not yet a working second monitor**.
 
 ## Product requirements
 
@@ -40,9 +40,9 @@ USBMirror is intended to turn an Android phone into a **real extended Windows di
 
 ## Development phases
 
-1. Replace the legacy primary-screen capture design with an IddCx indirect display driver based on Microsoft's Windows Driver Samples.
-2. Build monitor enumeration, plug/unplug, mode negotiation, and a reliable swap-chain frame pipeline.
-3. Implement a user-mode host and USB-only transport with automatic connection setup.
+1. Complete and validate the adapted IddCx indirect display driver based on Microsoft's Windows Driver Samples.
+2. Build monitor enumeration, plug/unplug, 60 Hz mode negotiation, and a reliable swap-chain frame pipeline.
+3. Harden the current shared-memory handoff, then validate the user-mode host, H.264 encoder, and USB-only transport.
 4. Update the Android app for negotiated modes, robust decoding, measured FPS, and latency.
 5. Test extended desktop behavior and sustained 60/90/120 Hz on the target PC and Android device.
 6. Package the driver with an appropriate signing/install path and a safe uninstall/recovery procedure.
@@ -51,6 +51,11 @@ USBMirror is intended to turn an Android phone into a **real extended Windows di
 
 A real Windows display driver is not an ordinary desktop EXE. Development and installation require the Windows Driver Kit/toolchain and administrator approval. Production distribution requires an appropriate driver-signing path. The project must not silently enable test-signing or weaken Windows security settings.
 
-## Legacy prototype
+## Current implementation snapshot
 
-The existing windows/src/main.cpp uses DXGI Desktop Duplication to capture the primary display and streams it to Android. The Android app receives that stream over an ADB-forwarded local TCP connection. This prototype can be retained as a diagnostic mode, but it does **not** create a Windows extended display and is not the final product architecture.
+- `windows/src/main.cpp` now creates the USBMirror software display device through `SwDeviceCreate`, waits for the IddCx frame bridge, converts BGRA frames to NV12, and feeds the existing H.264 encoder.
+- `windows/driver/IddSampleDriver/Driver.cpp` reports one EDID-less indirect-wired monitor, limits advertised modes to 60 Hz, and copies swap-chain frames into a shared-memory mailbox.
+- The host TCP listener is bound to loopback; the current development transport still uses `adb reverse` over USB.
+- The Windows host and Android APK have passed their GitHub Actions compile jobs. The UMDF IddCx driver has **not** yet been built with WDK, installed, or runtime-tested. Shared-memory access permissions and sustained frame performance still need validation.
+
+The earlier DXGI Desktop Duplication path was removed from the current host capture flow. Do not describe the project as a working extended monitor until the driver is built, installed, and verified in Windows Display Settings.
