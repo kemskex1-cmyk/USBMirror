@@ -25,6 +25,14 @@ jobs:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
 
+      - name: Install matching Windows SDK and WDK
+        shell: pwsh
+        run: |
+          winget install --id Microsoft.WindowsSDK.10.0.28000 --exact --silent --accept-package-agreements --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw "Windows SDK installation failed: $LASTEXITCODE" }
+          winget install --id Microsoft.WindowsWDK.10.0.28000 --exact --silent --accept-package-agreements --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw "Windows WDK installation failed: $LASTEXITCODE" }
+
       - name: Verify WDK and IddCx build targets
         shell: pwsh
         run: |
