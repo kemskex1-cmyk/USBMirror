@@ -206,19 +206,28 @@ public:
             ComPtr<IMFTransform> candidate;
             if (FAILED(activations[i]->ActivateObject(IID_PPV_ARGS(&candidate)))) continue;
 
-            // MFTs differ in their preferred type-negotiation order. Try input
-            // first, then output, which is required by a number of hardware MFTs.
-            HRESULT inputHr = candidate->SetInputType(0, inType.Get(), 0);
-            if (FAILED(inputHr)) {
-                lastInputError = inputHr;
-                continue;
-            }
+            // MFT drivers disagree on negotiation order. Try both orders:
+            // output-first is required by several Windows H.264 encoders.
             HRESULT outputHr = candidate->SetOutputType(0, outType.Get(), 0);
-            if (FAILED(outputHr)) {
-                lastOutputError = outputHr;
-                continue;
+            HRESULT inputHr = FAILED(outputHr) ? outputHr : candidate->SetInputType(0, inType.Get(), 0);
+            if (SUCCEEDED(outputHr) && SUCCEEDED(inputHr)) {
+                transform = candidate;
+                break;
             }
-            transform = candidate;
+            lastOutputError = outputHr;
+            lastInputError = inputHr;
+
+            // Reset the candidate's partial negotiation before trying input-first.
+            candidate->SetInputType(0, nullptr, 0);
+            candidate->SetOutputType(0, nullptr, 0);
+            inputHr = candidate->SetInputType(0, inType.Get(), 0);
+            outputHr = FAILED(inputHr) ? inputHr : candidate->SetOutputType(0, outType.Get(), 0);
+            if (SUCCEEDED(inputHr) && SUCCEEDED(outputHr)) {
+                transform = candidate;
+                break;
+            }
+            lastInputError = inputHr;
+            lastOutputError = outputHr;
         }
         for (UINT32 i = 0; i < count; ++i) activations[i]->Release();
         CoTaskMemFree(activations);
@@ -238,11 +247,25 @@ public:
                 for (UINT32 i = 0; i < count && !transform; ++i) {
                     ComPtr<IMFTransform> candidate;
                     if (FAILED(activations[i]->ActivateObject(IID_PPV_ARGS(&candidate)))) continue;
-                    HRESULT inputHr = candidate->SetInputType(0, inType.Get(), 0);
-                    if (FAILED(inputHr)) { lastInputError = inputHr; continue; }
+                    // Software MFTs also vary in negotiation order.
                     HRESULT outputHr = candidate->SetOutputType(0, outType.Get(), 0);
-                    if (FAILED(outputHr)) { lastOutputError = outputHr; continue; }
-                    transform = candidate;
+                    HRESULT inputHr = FAILED(outputHr) ? outputHr : candidate->SetInputType(0, inType.Get(), 0);
+                    if (SUCCEEDED(outputHr) && SUCCEEDED(inputHr)) {
+                        transform = candidate;
+                        break;
+                    }
+                    lastOutputError = outputHr;
+                    lastInputError = inputHr;
+                    candidate->SetInputType(0, nullptr, 0);
+                    candidate->SetOutputType(0, nullptr, 0);
+                    inputHr = candidate->SetInputType(0, inType.Get(), 0);
+                    outputHr = FAILED(inputHr) ? inputHr : candidate->SetOutputType(0, outType.Get(), 0);
+                    if (SUCCEEDED(inputHr) && SUCCEEDED(outputHr)) {
+                        transform = candidate;
+                        break;
+                    }
+                    lastInputError = inputHr;
+                    lastOutputError = outputHr;
                 }
                 for (UINT32 i = 0; i < count; ++i) activations[i]->Release();
                 CoTaskMemFree(activations);
