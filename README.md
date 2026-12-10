@@ -1,56 +1,56 @@
 # USBMirror
 
-USBMirror is a wired Windows-to-Android screen viewer. The Android app receives and displays the Windows desktop stream only; it does not send touch or mouse input back to the PC.
+USBMirror is intended to turn an Android phone into a **real extended Windows display** over a USB cable. The phone must appear in Windows Display Settings as a second monitor; users should be able to choose **Extend these displays** and move windows onto the phone.
 
-## Target setup
+> Project status: the current code is an early screen-mirroring prototype, not an extended-display implementation. Do not describe the current APK/EXE as a working second monitor.
 
-- Windows 10 PC (host)
-- Android phone (initial test device: Xiaomi 12)
-- USB cable only for the data connection
-- Android USB debugging enabled
-- Android Debug Bridge (ADB) on Windows
+## Product requirements
 
-## Planned architecture
+- USB cable is the only transport; no Wi-Fi or internet is required.
+- No IP address, port, or network setup should be exposed to the user.
+- Windows detects a virtual/indirect monitor while the phone is connected.
+- The phone is a true extended desktop, not a duplicate of the primary monitor.
+- The Windows display mode list should offer supported resolutions and refresh rates up to 120 Hz where the PC, driver, USB link, Android decoder, and phone panel can sustain them.
+- Mouse and keyboard remain handled by Windows desktop input routing; moving the pointer onto the extended display should work as it does with a normal second monitor.
+- Disconnecting USB should remove the virtual monitor cleanly.
 
-1. **Windows host**
-   - Capture the desktop with the Windows Desktop Duplication API (DXGI).
-   - Encode frames with a hardware H.264 encoder when available; provide a software fallback.
-   - Send a low-latency framed H.264 stream over a local TCP socket.
-2. **USB transport**
-   - Use `adb reverse tcp:27183 tcp:27183` so the Android app can connect to the PC-side server through the USB ADB connection.
-   - No Wi-Fi or internet connection is required for the video transport.
-3. **Android receiver**
-   - Connect to `127.0.0.1:27183`.
-   - Decode H.264 with Android `MediaCodec` hardware decoding when supported.
-   - Render video full-screen and expose connection and stream statistics.
+## Target architecture
 
-## Performance goals
+1. **Windows indirect display driver**
+   - Implement a Windows Indirect Display Driver (IDD) using IddCx/UMDF.
+   - Report a monitor to Windows, advertise validated display modes, and receive the desktop image frames from the IDD swap chain.
+   - The driver is responsible for PnP, power, monitor arrival/departure, mode changes, and safe frame handoff.
+2. **Windows user-mode host**
+   - Receive frames from the IDD pipeline, encode them (hardware H.264/HEVC where supported, with a tested fallback), and send them to the connected phone.
+   - Keep connection setup and transport details out of the user-facing UI.
+3. **USB transport**
+   - Use a USB data channel only. ADB forwarding may be used as an initial development transport, but its TCP endpoint is an implementation detail and must not require users to type IP addresses or ports.
+   - A later direct USB transport can replace ADB if it can be implemented reliably across supported Android devices and Windows versions.
+4. **Android receiver**
+   - Decode the incoming stream with MediaCodec and render to the phone display at the negotiated mode.
+   - Show connection state, selected resolution/refresh rate, measured FPS, and latency.
+   - Provide a simple connect/disconnect experience; no manual network settings.
 
-Selectable target modes: 30, 60, 90, and 120 frames per second. 120 FPS is a performance target, not a guarantee: actual displayed frame rate depends on the PC capture/encoder, USB/ADB throughput, Android decoder, thermal state, and the phone display refresh rate. The receiver should report measured FPS rather than claiming the selected target was achieved.
+## Refresh rate and performance
 
-Initial quality presets:
-- 720p: low bandwidth
-- 1080p: balanced
-- 1440p: high bandwidth (only when the host and phone can sustain it)
+- Target selectable modes: 30, 60, 90, and 120 Hz/FPS, but only advertise modes that the complete pipeline can actually sustain.
+- A 120 Hz mode in Windows is not proof of 120 unique decoded frames per second. Measure capture, encode, USB transport, decode, presentation, and panel refresh independently.
+- Actual performance depends on the PC/GPU, encoder, USB controller/cable, Android SoC/decoder, thermal state, and phone panel.
+- Begin with a stable 60 Hz mode, then validate 90 Hz and 120 Hz end-to-end before enabling them by default.
 
-## Initial development milestones
+## Development phases
 
-- [ ] Define a versioned stream protocol and connection handshake.
-- [ ] Build the Windows 10 DXGI capture and H.264 streaming host.
-- [ ] Build the Android USB/ADB receiver and MediaCodec renderer.
-- [ ] Add resolution/FPS controls and measured FPS/latency statistics.
-- [ ] Test stability and sustained performance on Xiaomi 12.
+1. Replace the legacy primary-screen capture design with an IddCx indirect display driver based on Microsoft's Windows Driver Samples.
+2. Build monitor enumeration, plug/unplug, mode negotiation, and a reliable swap-chain frame pipeline.
+3. Implement a user-mode host and USB-only transport with automatic connection setup.
+4. Update the Android app for negotiated modes, robust decoding, measured FPS, and latency.
+5. Test extended desktop behavior and sustained 60/90/120 Hz on the target PC and Android device.
+6. Package the driver with an appropriate signing/install path and a safe uninstall/recovery procedure.
 
-## Important scope
+## Important installation constraint
 
-This project is receive-only. It will not implement remote mouse, keyboard, touch injection, or screen control.
+A real Windows display driver is not an ordinary desktop EXE. Development and installation require the Windows Driver Kit/toolchain and administrator approval. Production distribution requires an appropriate driver-signing path. The project must not silently enable test-signing or weaken Windows security settings.
 
-## Repository layout (planned)
+## Legacy prototype
 
-```
-USBMirror/
-├── android/       # Android receiver app (Kotlin)
-├── windows/       # Windows 10 capture/encoder/server (C++)
-├── protocol/      # Stream protocol documentation and test vectors
-└── README.md
-```
+The existing windows/src/main.cpp uses DXGI Desktop Duplication to capture the primary display and streams it to Android. The Android app receives that stream over an ADB-forwarded local TCP connection. This prototype can be retained as a diagnostic mode, but it does **not** create a Windows extended display and is not the final product architecture.
