@@ -16,8 +16,8 @@ DriverVer= ; TODO: set DriverVer in stampinf property pages
 %ManufacturerName%=Standard,NT$ARCH$.10.0...22000
 
 [Standard.NT$ARCH$.10.0...22000]
-%DeviceName%=USBMirror_Install, Root\USBMirrorIddDriver ; TODO: edit hw-id, this hardware id is used by Visual Studio remote debugging
-%DeviceName%=USBMirror_Install, USBMirrorIddDriver      ; TODO: edit hw-id, this hardware if is used by the USBMirrorIddApp.exe
+%DeviceName%=USBMirror_Install, Root\USBMirrorIdd ; TODO: edit hw-id, this hardware id is used by Visual Studio remote debugging
+%DeviceName%=USBMirror_Install, USBMirrorIdd             ; software-device hardware ID used by USBMirror host
 
 [SourceDisksFiles]
 USBMirrorIddDriver.dll=1
