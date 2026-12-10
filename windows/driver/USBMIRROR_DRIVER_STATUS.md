@@ -10,8 +10,12 @@ This folder vendors the Microsoft Windows Driver Samples IndirectDisplay/IddSamp
 - Changed the software-device hardware/compatible ID and INF device identity from the sample name to `USBMirrorIdd`, keeping the INF and `SwDeviceCreate` identifiers aligned.
 - Changed the reported virtual monitor to a single EDID-less display. This avoids exposing the sample Dell/Lenovo EDID identities as if they were USBMirror hardware.
 - Restricted the initial default mode list to 1920x1080@60, 1280x720@60, and 1024x768@60. No 90/120 Hz mode is advertised.
+- Added `USBMirrorFrameBridge.h`, a fixed-layout shared-memory frame mailbox with a sequence counter and frame-ready event.
+- Replaced the IddCx sample's frame-discard TODO with a GPU-to-staging copy and BGRA frame publication to that mailbox.
+- Changed the Windows host to read the mailbox, convert BGRA to NV12, and feed the existing H.264 encoder. It now waits for a first virtual-display frame before configuring the encoder.
+- Restricted the host TCP listener to loopback; the existing `adb reverse` development tunnel can carry that traffic over USB without exposing the listener on the LAN.
 
-These are source-level adaptations only. They have not yet been compiled or tested on Windows.
+These are source-level implementation steps only. They have not yet been compiled or tested on Windows. The mailbox is a first functional handoff prototype, not yet a production-safe high-throughput ring buffer.
 
 ## What the Microsoft sample currently does
 
@@ -25,8 +29,8 @@ These are source-level adaptations only. They have not yet been compiled or test
 
 1. Complete review of INF metadata, monitor descriptors, and a stable USBMirror monitor identity. The current EDID-less setup is a conservative first step, not a finished monitor descriptor.
 2. Implement a safe user-mode host/service lifecycle that creates and removes the software device only while a supported USB phone session exists.
-3. Add a frame handoff from the IddCx swap-chain processor to the USBMirror host. The driver processing loop must remain responsive and must not block on USB writes or video encoding.
-4. Connect the frame handoff to the existing encoder and a USB-only transport. The legacy DXGI Desktop Duplication path captures the primary monitor and must not be used for the extended-display content.
+3. Harden the new shared-memory handoff: add robust cross-session access control, multi-buffer/ring-buffer backpressure, format fallback, mode-change handling, and performance measurements. The current single-frame BGRA mailbox uses a staging readback and may block the swap-chain thread; it is a prototype, not the final high-performance design.
+4. Validate the new host path from the shared frame mailbox through H.264 encoding and the USB-forwarded loopback socket. The legacy DXGI Desktop Duplication path captures the primary monitor and is no longer used by the current host source.
 5. Implement negotiated mode handling and validate the initial 60 Hz modes end to end; do not advertise 90/120 Hz until the full path has measured sustainable throughput.
 6. Implement phone discovery/connection, unplug/replug, host crash recovery, sleep/resume, and explicit cleanup.
 7. Produce a signed driver package and a tested install/uninstall/recovery flow. Never disable Windows driver-signature enforcement automatically.
