@@ -16,7 +16,7 @@ Environment:
 --*/
 
 #include "Driver.h"
-#include "USBMirrorFrameBridge.h"
+#include "../USBMirrorFrameBridge.h"
 #include "Driver.tmh"
 
 using namespace std;
