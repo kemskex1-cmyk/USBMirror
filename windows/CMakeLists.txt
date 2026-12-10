@@ -16,5 +16,6 @@ if(WIN32)
         mfreadwrite
         mfuuid
         wmcodecdspuuid
+        swdevice
     )
 endif()
