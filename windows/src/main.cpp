@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <swdevice.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <mfapi.h>
@@ -82,6 +83,103 @@ static void bgraToNv12(const uint8_t* src, uint8_t* dst, int width, int height, 
         }
     }
 }
+
+struct USBMirrorSwDeviceCallbackState {
+    HANDLE eventHandle = nullptr;
+    HRESULT result = E_PENDING;
+    volatile LONG references = 2; // caller + asynchronous SwDeviceCreate callback
+};
+
+static VOID WINAPI USBMirrorSwDeviceCreated(
+    HSWDEVICE,
+    HRESULT result,
+    PVOID context,
+    PCWSTR)
+{
+    auto* state = static_cast<USBMirrorSwDeviceCallbackState*>(context);
+    state->result = result;
+    SetEvent(state->eventHandle);
+    if (InterlockedDecrement(&state->references) == 0) {
+        CloseHandle(state->eventHandle);
+        delete state;
+    }
+}
+
+class USBMirrorVirtualDisplay {
+    HSWDEVICE device = nullptr;
+public:
+    bool start() {
+        auto* callbackState = new USBMirrorSwDeviceCallbackState();
+        callbackState->eventHandle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!callbackState->eventHandle) {
+            delete callbackState;
+            std::cerr << "Could not create virtual-display startup event.\\n";
+            return false;
+        }
+
+        SW_DEVICE_CREATE_INFO info{};
+        info.cbSize = sizeof(info);
+        info.pszInstanceId = L"USBMirrorIdd";
+        info.pszzHardwareIds = L"USBMirrorIdd\\0\\0";
+        info.pszzCompatibleIds = L"USBMirrorIdd\\0\\0";
+        info.pszDeviceDescription = L"USBMirror Virtual Display";
+        info.CapabilityFlags = SWDeviceCapabilitiesRemovable |
+                               SWDeviceCapabilitiesSilentInstall |
+                               SWDeviceCapabilitiesDriverRequired;
+
+        HRESULT hr = SwDeviceCreate(
+            L"USBMirrorIdd",
+            L"HTREE\\ROOT\\0",
+            &info,
+            0,
+            nullptr,
+            USBMirrorSwDeviceCreated,
+            callbackState,
+            &device);
+
+        if (FAILED(hr)) {
+            // SwDeviceCreate did not accept the request, so no callback owns
+            // the second reference.
+            InterlockedDecrement(&callbackState->references);
+            if (InterlockedDecrement(&callbackState->references) == 0) {
+                CloseHandle(callbackState->eventHandle);
+                delete callbackState;
+            }
+            std::cerr << "SwDeviceCreate failed: 0x" << std::hex << hr << "\\n";
+            return false;
+        }
+
+        DWORD wait = WaitForSingleObject(callbackState->eventHandle, 15000);
+        HRESULT createResult = callbackState->result;
+        if (InterlockedDecrement(&callbackState->references) == 0) {
+            CloseHandle(callbackState->eventHandle);
+            delete callbackState;
+        }
+
+        if (wait != WAIT_OBJECT_0 || FAILED(createResult)) {
+            std::cerr << "Windows did not finish creating the USBMirror virtual device. ";
+            if (wait == WAIT_OBJECT_0)
+                std::cerr << "Device creation status: 0x" << std::hex << createResult;
+            else
+                std::cerr << "Timed out waiting for Plug and Play.";
+            std::cerr << "\\n";
+            stop();
+            return false;
+        }
+
+        std::cout << "USBMirror virtual display device created. Waiting for IddCx frames...\\n";
+        return true;
+    }
+
+    void stop() {
+        if (device) {
+            SwDeviceClose(device);
+            device = nullptr;
+        }
+    }
+
+    ~USBMirrorVirtualDisplay() { stop(); }
+};
 
 class SharedFrameCapture {
     HANDLE mapping = nullptr;
@@ -369,8 +467,15 @@ int main(int argc, char** argv) {
     hr = MFStartup(MF_VERSION);
     if (FAILED(hr)) { std::cerr << "Media Foundation initialization failed.\n"; CoUninitialize(); WSACleanup(); return 1; }
 
+    USBMirrorVirtualDisplay virtualDisplay;
+    if (!virtualDisplay.start()) {
+        MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
+    }
+
     SharedFrameCapture capture;
-    if (!capture.init()) { MFShutdown(); CoUninitialize(); WSACleanup(); return 1; }
+    if (!capture.init()) {
+        virtualDisplay.stop(); MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
+    }
     std::vector<uint8_t> nv12;
     if (!capture.nextFrame(nv12, 30000)) {
         std::cerr << "No frame received from the USBMirror virtual display within 30 seconds.\\n";
@@ -426,6 +531,7 @@ int main(int argc, char** argv) {
     }
     sendPacket(client, 3, nullptr, 0);
     closesocket(client);
+    virtualDisplay.stop();
     MFShutdown(); CoUninitialize(); WSACleanup();
     return 0;
 }
