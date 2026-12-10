@@ -15,7 +15,7 @@ This folder vendors the Microsoft Windows Driver Samples IndirectDisplay/IddSamp
 - Changed the Windows host to read the mailbox, convert BGRA to NV12, and feed the existing H.264 encoder. It now waits for a first virtual-display frame before configuring the encoder.
 - Restricted the host TCP listener to loopback; the existing `adb reverse` development tunnel can carry that traffic over USB without exposing the listener on the LAN.
 
-These are source-level implementation steps only. They have not yet been compiled or tested on Windows. The mailbox is a first functional handoff prototype, not yet a production-safe high-throughput ring buffer.
+The Windows host target was successfully configured and compiled by the repository's Windows GitHub Actions job after the mailbox consumer was added. This validates the host-side C++ build only; it does **not** build the UMDF IddCx driver, install it, or prove the runtime frame path works. The driver still requires a Windows + WDK build and device test. The mailbox is a first functional handoff prototype, not yet a production-safe high-throughput ring buffer.
 
 ## What the Microsoft sample currently does
 
@@ -37,7 +37,7 @@ These are source-level implementation steps only. They have not yet been compile
 
 ## Build prerequisites
 
-Build on a Windows machine with a compatible Visual Studio C++ toolchain, Windows Driver Kit (WDK), Windows SDK, and IddCx/UMDF components. The current Android/Windows application GitHub Actions workflow is not evidence that this driver builds. A dedicated driver build must be configured and run on a suitable Windows + WDK environment before claiming build success.
+Build on a Windows machine with a compatible Visual Studio C++ toolchain, Windows Driver Kit (WDK), Windows SDK, and IddCx/UMDF components. The Windows Server job in the existing GitHub Actions workflow compiles only `windows/src/main.cpp`; it does not build the driver solution. A dedicated driver build must be configured and run on a suitable Windows + WDK environment before claiming driver build success.
 
 ## Legal and attribution
 
