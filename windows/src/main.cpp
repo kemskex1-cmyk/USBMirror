@@ -457,7 +457,7 @@ public:
 };
 
 int main(int argc, char** argv) {
-    int fps = argc > 1 ? (std::clamp)(std::atoi(argv[1]), 1, 120) : 60;
+    int fps = argc > 1 ? (std::clamp)(std::atoi(argv[1]), 1, 60) : 60;
     int bitrateMbps = argc > 2 ? (std::clamp)(std::atoi(argv[2]), 2, 80) : 12;
     int bitrate = bitrateMbps * 1'000'000;
     WSADATA wsa{};
@@ -478,7 +478,7 @@ int main(int argc, char** argv) {
     }
     std::vector<uint8_t> nv12;
     if (!capture.nextFrame(nv12, 30000)) {
-        std::cerr << "No frame received from the USBMirror virtual display within 30 seconds.\\n";
+        std::cerr << "No frame received from the USBMirror virtual display within 30 seconds.\n";
         MFShutdown(); CoUninitialize(); WSACleanup(); return 1;
     }
     H264Encoder encoder;
