@@ -65,8 +65,8 @@ IddSampleDriver.dll
 
 [Strings]
 ManufacturerName="USBMirror" ; TODO: Replace with your manufacturer name
-DiskName = "IddSampleDriver Installation Disk" ; TODO: Replace with driver disk name
-DeviceName="IddSampleDriver Device" ; TODO: Replace with correct device name
+DiskName = "USBMirror Driver Installation Disk"
+DeviceName="USBMirror Virtual Display"
 
 REG_MULTI_SZ  = 0x00010000
 REG_SZ        = 0x00000000
