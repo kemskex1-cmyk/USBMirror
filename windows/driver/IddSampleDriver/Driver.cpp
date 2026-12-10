@@ -591,9 +591,9 @@ void IndirectDeviceContext::InitAdapter()
     AdapterCaps.EndPointDiagnostics.TransmissionType = IDDCX_TRANSMISSION_TYPE_WIRED_OTHER;
 
     // Declare your device strings for telemetry (required)
-    AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"IddSample Device";
-    AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName = L"Microsoft";
-    AdapterCaps.EndPointDiagnostics.pEndPointModelName = L"IddSample Model";
+    AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"USBMirror Virtual Display";
+    AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName = L"USBMirror";
+    AdapterCaps.EndPointDiagnostics.pEndPointModelName = L"USBMirror USB Display";
 
     // Declare your hardware and firmware versions (required)
     IDDCX_ENDPOINT_VERSION Version = {};
