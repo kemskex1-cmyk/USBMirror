@@ -34,8 +34,8 @@ int __cdecl main(int argc, wchar_t *argv[])
 
     // These match the Pnp id's in the inf file so OS will load the driver when the device is created    
     PCWSTR instanceId = L"USBMirrorIdd";
-    PCWSTR hardwareIds = L"IddSampleDriver\0\0";
-    PCWSTR compatibleIds = L"IddSampleDriver\0\0";
+    PCWSTR hardwareIds = L"USBMirrorIdd\0\0";
+    PCWSTR compatibleIds = L"USBMirrorIdd\0\0";
 
     createInfo.cbSize = sizeof(createInfo);
     createInfo.pszzCompatibleIds = compatibleIds;
