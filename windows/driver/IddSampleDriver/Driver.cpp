@@ -16,6 +16,7 @@ Environment:
 --*/
 
 #include "Driver.h"
+#include "USBMirrorFrameBridge.h"
 #include "Driver.tmh"
 
 using namespace std;
@@ -384,6 +385,37 @@ void SwapChainProcessor::RunCore()
         return;
     }
 
+    // Publish acquired virtual-display frames through a bounded shared-memory
+    // mailbox. The separate Windows host process can encode and transport them.
+    HANDLE bridgeMapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
+        PAGE_READWRITE, 0,
+        static_cast<DWORD>(USBMirrorBridge::MappingBytes >> 32),
+        static_cast<DWORD>(USBMirrorBridge::MappingBytes & 0xffffffff),
+        USBMirrorBridge::MappingName);
+    if (!bridgeMapping)
+        return;
+
+    auto* bridge = static_cast<USBMirrorBridge::Header*>(
+        MapViewOfFile(bridgeMapping, FILE_MAP_ALL_ACCESS, 0, 0,
+                      USBMirrorBridge::MappingBytes));
+    HANDLE bridgeEvent = CreateEventW(nullptr, FALSE, FALSE,
+                                      USBMirrorBridge::EventName);
+    if (!bridge || !bridgeEvent)
+    {
+        if (bridge) UnmapViewOfFile(bridge);
+        if (bridgeEvent) CloseHandle(bridgeEvent);
+        CloseHandle(bridgeMapping);
+        return;
+    }
+
+    bridge->magic = USBMirrorBridge::Magic;
+    bridge->version = USBMirrorBridge::Version;
+    bridge->sequence = 0;
+
+    ComPtr<ID3D11Texture2D> stagingTexture;
+    UINT stagingWidth = 0;
+    UINT stagingHeight = 0;
+
     // Acquire and release buffers in a loop
     for (;;)
     {
@@ -425,16 +457,70 @@ void SwapChainProcessor::RunCore()
             // We have new frame to process, the surface has a reference on it that the driver has to release
             AcquiredBuffer.Attach(Buffer.MetaData.pSurface);
 
-            // ==============================
-            // TODO: Process the frame here
-            //
-            // This is the most performance-critical section of code in an IddCx driver. It's important that whatever
-            // is done with the acquired surface be finished as quickly as possible. This operation could be:
-            //  * a GPU copy to another buffer surface for later processing (such as a staging surface for mapping to CPU memory)
-            //  * a GPU encode operation
-            //  * a GPU VPBlt to another surface
-            //  * a GPU custom compute shader encode operation
-            // ==============================
+            // Copy the virtual display surface to a CPU-readable staging texture,
+            // then publish tightly packed BGRA pixels to the shared-memory mailbox.
+            ComPtr<ID3D11Texture2D> sourceTexture;
+            hr = AcquiredBuffer.As(&sourceTexture);
+            if (SUCCEEDED(hr))
+            {
+                D3D11_TEXTURE2D_DESC sourceDesc = {};
+                sourceTexture->GetDesc(&sourceDesc);
+
+                if (sourceDesc.Width > 0 && sourceDesc.Height > 0 &&
+                    sourceDesc.Width <= USBMirrorBridge::MaxWidth &&
+                    sourceDesc.Height <= USBMirrorBridge::MaxHeight &&
+                    sourceDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM &&
+                    sourceDesc.SampleDesc.Count == 1)
+                {
+                    if (!stagingTexture || stagingWidth != sourceDesc.Width ||
+                        stagingHeight != sourceDesc.Height)
+                    {
+                        stagingTexture.Reset();
+                        D3D11_TEXTURE2D_DESC stagingDesc = sourceDesc;
+                        stagingDesc.Usage = D3D11_USAGE_STAGING;
+                        stagingDesc.BindFlags = 0;
+                        stagingDesc.MiscFlags = 0;
+                        stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                        hr = m_Device->Device->CreateTexture2D(
+                            &stagingDesc, nullptr, &stagingTexture);
+                        if (SUCCEEDED(hr))
+                        {
+                            stagingWidth = sourceDesc.Width;
+                            stagingHeight = sourceDesc.Height;
+                        }
+                    }
+
+                    if (SUCCEEDED(hr) && stagingTexture)
+                    {
+                        m_Device->DeviceContext->CopyResource(
+                            stagingTexture.Get(), sourceTexture.Get());
+                        D3D11_MAPPED_SUBRESOURCE mapped = {};
+                        hr = m_Device->DeviceContext->Map(
+                            stagingTexture.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+                        if (SUCCEEDED(hr))
+                        {
+                            InterlockedIncrement64(&bridge->sequence); // odd: write in progress
+                            bridge->width = sourceDesc.Width;
+                            bridge->height = sourceDesc.Height;
+                            bridge->stride = sourceDesc.Width * 4;
+                            bridge->dxgiFormat = sourceDesc.Format;
+                            bridge->frameBytes = static_cast<uint64_t>(bridge->stride) *
+                                                 bridge->height;
+                            BYTE* destination = reinterpret_cast<BYTE*>(bridge + 1);
+                            const BYTE* source = static_cast<const BYTE*>(mapped.pData);
+                            for (UINT row = 0; row < sourceDesc.Height; ++row)
+                            {
+                                memcpy(destination + static_cast<size_t>(row) * bridge->stride,
+                                       source + static_cast<size_t>(row) * mapped.RowPitch,
+                                       bridge->stride);
+                            }
+                            InterlockedIncrement64(&bridge->sequence); // even: stable frame
+                            m_Device->DeviceContext->Unmap(stagingTexture.Get(), 0);
+                            SetEvent(bridgeEvent);
+                        }
+                    }
+                }
+            }
 
             // We have finished processing this frame hence we release the reference on it.
             // If the driver forgets to release the reference to the surface, it will be leaked which results in the
@@ -466,6 +552,10 @@ void SwapChainProcessor::RunCore()
             break;
         }
     }
+
+    UnmapViewOfFile(bridge);
+    CloseHandle(bridgeEvent);
+    CloseHandle(bridgeMapping);
 }
 
 #pragma endregion
